@@ -1,15 +1,47 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canonicalColony, canonicalLandUse, classifyParcelAccounts, median, officialCadastralCode, parsePropertyAddress, rowHash, transformGeometry } from "../lib/data-files";
+import { nullableDecimal, nullableInteger, nullableNumber, parentCandidateScore, selectParentCandidate, sourceText, transformGeometry, type ParentCandidate } from "../lib/data-files";
 
-test("normalizes known colony aliases",()=>{assert.equal(canonicalColony("Napoles"),"NÁPOLES");assert.equal(canonicalColony("sta maria nonoalco"),"SANTA MARÍA NONOALCO");});
-test("classifies residential and non-residential zoning",()=>{assert.deepEqual(canonicalLandUse("Habitacional con Comercio (En Planta Baja)"),{category:"RESIDENTIAL_COMMERCE_SERVICES",residential:true});assert.deepEqual(canonicalLandUse("Espacios Abiertos"),{category:"OPEN_SPACE",residential:false});});
-test("parses official cadastral references",()=>{assert.equal(officialCadastralCode("http://example.test/f?cuentaCatastral=038_272_22&x=1"),"038_272_22");assert.equal(officialCadastralCode("invalid"),null);});
-test("creates stable row hashes regardless of key order",()=>{assert.equal(rowHash({a:"1",b:"2"}),rowHash({b:"2",a:"1"}));});
-test("calculates medians",()=>{assert.equal(median([4,1,2,3]),2.5);assert.equal(median([]),null);});
-test("extracts apartment and parking units from cadastral addresses",()=>{assert.deepEqual(parsePropertyAddress("PITAGORAS 126 DEPTO 001"),{baseAddress:"PITAGORAS 126",unitType:"APARTMENT",unitNumber:"001"});assert.deepEqual(parsePropertyAddress("PITAGORAS 126 ESTAC 5"),{baseAddress:"PITAGORAS 126",unitType:"PARKING",unitNumber:"5"});assert.deepEqual(parsePropertyAddress("AV UNIVERSIDAD 1000"),{baseAddress:"AV UNIVERSIDAD 1000",unitType:"OTHER",unitNumber:null});});
-test("handles punctuated and approved unit categories",()=>{assert.deepEqual(parsePropertyAddress("PITAGORAS N. 130 Depto. 101"),{baseAddress:"PITAGORAS N. 130",unitType:"APARTMENT",unitNumber:"101"});assert.equal(parsePropertyAddress("AV CUAUHTEMOC 100 Estac. SOT 3").unitType,"PARKING");assert.equal(parsePropertyAddress("INSURGENTES 500 Ofi. 201").unitType,"OFFICE");assert.equal(parsePropertyAddress("XOLA 100 Local B").unitType,"COMMERCE");assert.equal(parsePropertyAddress("AMORES 10 Bodega 2").unitType,"OTHER");});
-test("identifies a conservative building master account",()=>{const classified=classifyParcelAccounts([{address:"Cl. PITAGORAS, 130",constructionArea:1133.75},{address:"PITAGORAS N. 130 Depto. 101",constructionArea:173.19},{address:"PITAGORAS N. 130 Depto. 102",constructionArea:171.8}]);assert.equal(classified[0].unitType,"BUILDING");assert.equal(classified[1].unitType,"APARTMENT");});
-test("infers repeated numeric and ground-floor apartment units within a parcel",()=>{const classified=classifyParcelAccounts([{address:"ANAXAGORAS 35",constructionArea:100},{address:"ANAXAGORAS N. 35 PB-002",constructionArea:87.93},{address:"ANAXAGORAS N. 35 101",constructionArea:119.8},{address:"ANAXAGORAS N. 35 102",constructionArea:90.11}]);assert.equal(classified[0].unitType,"OTHER");assert.deepEqual(classified.slice(1).map(item=>[item.unitType,item.unitNumber]),[["APARTMENT","PB-002"],["APARTMENT","101"],["APARTMENT","102"]]);});
-test("does not infer a lone numeric address suffix as an apartment",()=>{const classified=classifyParcelAccounts([{address:"AMORES 101",constructionArea:240},{address:"AMORES 103",constructionArea:190}]);assert.deepEqual(classified.map(item=>item.unitType),["OTHER","OTHER"]);});
-test("transforms UTM geometry to longitude and latitude",()=>{const wkt='PROJCS["WGS_1984_UTM_Zone_14N",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000],PARAMETER["False_Northing",0],PARAMETER["Central_Meridian",-99],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0],UNIT["Meter",1]]';const result=transformGeometry({type:"Point",coordinates:[482000,2143000]},wkt);const [lng,lat]=result.coordinates as number[];assert.ok(lng>-99.3&&lng<-99);assert.ok(lat>19.2&&lat<19.5);});
+function candidate(values: Partial<ParentCandidate>): ParentCandidate {
+  return { id: "candidate", sourceOrder: 0, calle: null, noExterno: null, colonia: null, codigoPos: null, superficie: null, usoDescri: null, ...values };
+}
+
+test("preserves source text and converts source NULL values", () => {
+  assert.equal(sourceText("HABITACIONAL"), "HABITACIONAL");
+  assert.equal(sourceText("Habitacional"), "Habitacional");
+  assert.equal(sourceText("NULL"), null);
+  assert.equal(nullableNumber("580.83"), 580.83);
+  assert.equal(nullableDecimal(" 580.83 "), "580.83");
+  assert.equal(nullableInteger("4"), 4);
+});
+
+test("scores an exterior-number and street-token match using cadastral hints", () => {
+  const score = parentCandidateScore(candidate({ calle: "VIADUCTO MIGUEL ALEMAN", noExterno: "26", colonia: "NAPOLES", codigoPos: "03810" }), {
+    calleNumero: "Avd. PRESIDENTE MIGUEL ALEMAN, 26", colonia: "NAPOLES", codigoPostal: "03810", supTerreno: null,
+  });
+  assert.equal(score, 90);
+});
+
+test("selects the address match as parent and leaves unrelated candidates additional", () => {
+  const selected = selectParentCandidate([
+    candidate({ id: "zamacoma", sourceOrder: 0, calle: "ZAMACOMA", noExterno: "24", usoDescri: "Habitacional" }),
+    candidate({ id: "viaducto", sourceOrder: 1, calle: "VIADUCTO MIGUEL ALEMAN", noExterno: "26", usoDescri: "HABITACIONAL MIXTO" }),
+  ], [{ calleNumero: "Avd. PRESIDENTE MIGUEL ALEMAN, 26", colonia: null, codigoPostal: null, supTerreno: null }]);
+  assert.equal(selected.id, "viaducto");
+});
+
+test("uses plain Habitacional before source order when scores tie", () => {
+  const selected = selectParentCandidate([
+    candidate({ id: "mixed", sourceOrder: 0, calle: "EJE 6 SUR INDEPENDENCIA", noExterno: "26", usoDescri: "HABITACIONAL MIXTO" }),
+    candidate({ id: "plain", sourceOrder: 1, calle: "EJE 6 SUR INDEPENDENCIA", noExterno: "26", usoDescri: "Habitacional" }),
+  ], [{ calleNumero: "EJE 6 SUR INDEPENDENCIA 26", colonia: null, codigoPostal: null, supTerreno: null }]);
+  assert.equal(selected.id, "plain");
+});
+
+test("transforms UTM geometry to longitude and latitude", () => {
+  const wkt = 'PROJCS["WGS_1984_UTM_Zone_14N",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137,298.257223563]],PRIMEM["Greenwich",0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000],PARAMETER["False_Northing",0],PARAMETER["Central_Meridian",-99],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0],UNIT["Meter",1]]';
+  const result = transformGeometry({ type: "Point", coordinates: [482000, 2143000] }, wkt);
+  const [longitude, latitude] = result.coordinates as number[];
+  assert.ok(longitude > -99.3 && longitude < -99);
+  assert.ok(latitude > 19.2 && latitude < 19.5);
+});

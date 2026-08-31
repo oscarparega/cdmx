@@ -1,14 +1,20 @@
 FROM node:22-alpine AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 
-FROM node:22-alpine AS builder
+FROM dependencies AS source
 WORKDIR /app
-ENV NEXT_TELEMETRY_DISABLED=1
-COPY --from=dependencies /app/node_modules ./node_modules
 COPY . .
+ENV DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build
+RUN npx prisma generate
+
+FROM source AS builder
+ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
+
+FROM source AS tools
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 
 FROM node:22-alpine AS runner
 WORKDIR /app

@@ -1,3 +1,0 @@
-import { activeImport, apiError } from "@/lib/api-params";
-import { prisma } from "@/lib/prisma";
-export async function GET(){try{const runId=await activeImport();const rows=await prisma.$queryRawUnsafe<Record<string,unknown>[]>(`SELECT row_hash,source_cadastral_code,street,external_number,original_colony,postal_code,raw_land_use,ST_AsGeoJSON(point)::json geometry FROM zoning_records WHERE import_run_id=$1::uuid AND match_status='UNMATCHED' ORDER BY original_colony,street LIMIT 500`,runId);return Response.json({count:rows.length,type:"FeatureCollection",features:rows.map(r=>({type:"Feature",geometry:r.geometry,properties:Object.fromEntries(Object.entries(r).filter(([k])=>k!=="geometry"))}))});}catch(error){return apiError(error);}}

@@ -2,4 +2,26 @@ import { NextRequest } from "next/server";
 import { activeImport, apiError, mapParams } from "@/lib/api-params";
 import { prisma } from "@/lib/prisma";
 
-export async function GET(request:NextRequest){try{const runId=await activeImport(),p=mapParams(request),[w,s,e,n]=p.bbox,grid=p.zoom<=11?.012:p.zoom<=12?.006:p.zoom<=13?.003:.0015;const rows=await prisma.$queryRawUnsafe<Record<string,unknown>[]>(`SELECT ST_X(ST_Centroid(ST_Collect(pa.centroid))) longitude,ST_Y(ST_Centroid(ST_Collect(pa.centroid))) latitude,count(*)::int count,round(percentile_cont(.5) WITHIN GROUP(ORDER BY pa.median_land_unit_value))::int land_value,round(percentile_cont(.5) WITHIN GROUP(ORDER BY pa.median_construction_year))::int construction_year,round(avg(zs.maximum_floors))::int floors,round(avg(zs.maximum_potential_score))::int potential FROM parcels pa LEFT JOIN parcel_zoning_summaries zs ON zs.parcel_id=pa.id LEFT JOIN colonies c ON c.id=pa.colony_id WHERE pa.import_run_id=$1::uuid AND pa.centroid&&ST_MakeEnvelope($2,$3,$4,$5,4326) AND ($7::boolean=false OR COALESCE(zs.residential_compatible,false)) AND ($8::text IS NULL OR EXISTS(SELECT 1 FROM zoning_records z WHERE z.parcel_id=pa.id AND z.land_use_category::text=$8)) AND COALESCE(zs.maximum_floors,0)>=$9 AND COALESCE(zs.maximum_free_area_percent,100)<=$10 AND ($11::text IS NULL OR c.slug=$11) GROUP BY ST_SnapToGrid(pa.centroid,$6) LIMIT 5000`,runId,w,s,e,n,grid,p.residential,p.landUse,p.minFloors,p.maxFreeArea,p.colony||null);return Response.json({type:"FeatureCollection",features:rows.map(r=>({type:"Feature",geometry:{type:"Point",coordinates:[Number(r.longitude),Number(r.latitude)]},properties:{count:r.count,landValue:r.land_value,constructionYear:r.construction_year,floors:r.floors,potential:r.potential}}))});}catch(error){return apiError(error);}}
+export async function GET(request: NextRequest) {
+  try {
+    const runId = await activeImport();
+    const parameters = mapParams(request);
+    const [west, south, east, north] = parameters.bbox;
+    const grid = parameters.zoom <= 11 ? 0.012 : parameters.zoom <= 12 ? 0.006 : parameters.zoom <= 13 ? 0.003 : 0.0015;
+    const rows = await prisma.$queryRawUnsafe<Array<{ longitude: number; latitude: number; count: number }>>(
+      `SELECT ST_X(ST_Centroid(ST_Collect(z.centroid))) longitude,ST_Y(ST_Centroid(ST_Collect(z.centroid))) latitude,count(*)::int count
+       FROM zone_records z
+       WHERE z.import_run_id=$1::uuid
+         AND z.centroid&&ST_MakeEnvelope($2,$3,$4,$5,4326)
+         AND ($7::text IS NULL OR z.colonia=$7 OR EXISTS(SELECT 1 FROM additional_zoning_records a WHERE a.zone_record_id=z.id AND a.colonia=$7))
+         AND ($8::text IS NULL OR z.uso_descri=$8 OR EXISTS(SELECT 1 FROM additional_zoning_records a WHERE a.zone_record_id=z.id AND a.uso_descri=$8))
+       GROUP BY ST_SnapToGrid(z.centroid,$6)
+       LIMIT 5000`,
+      runId, west, south, east, north, grid, parameters.colonia, parameters.usoSuelo,
+    );
+    return Response.json({
+      type: "FeatureCollection",
+      features: rows.map((row) => ({ type: "Feature", geometry: { type: "Point", coordinates: [Number(row.longitude), Number(row.latitude)] }, properties: { count: row.count } })),
+    });
+  } catch (error) { return apiError(error); }
+}

@@ -1,20 +1,50 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 
-export const EXPECTED = { accounts: 216309, parcels: 45377, zoning: 46056, matched: 45944, unmatched: 112, coveredParcels: 45250 };
+export const EXPECTED = {
+  sourceCadastral: 216_309,
+  sourceZoning: 46_056,
+  zoneRecords: 45_250,
+  cadastralRecords: 214_837,
+  additionalZoningRecords: 694,
+  matchedZoningRows: 45_944,
+  excludedCadastralRows: 1_472,
+  excludedZoningRows: 112,
+};
 
 export async function validateImport(prisma: PrismaClient, importRunId: string) {
-  const [run, duplicateAccounts, orphanAccounts, invalidParcels, invalidPoints, outOfBounds, duplicateZoning] = await Promise.all([
-    prisma.importRun.findUniqueOrThrow({ where: { id: importRunId } }),
-    prisma.$queryRawUnsafe<{count:number}[]>(`SELECT count(*)::int count FROM (SELECT fid_2 FROM property_accounts WHERE import_run_id=$1::uuid GROUP BY fid_2 HAVING count(*)>1) d`, importRunId),
-    prisma.$queryRawUnsafe<{count:number}[]>(`SELECT count(*)::int count FROM property_accounts a LEFT JOIN parcels p ON p.id=a.parcel_id WHERE a.import_run_id=$1::uuid AND p.id IS NULL`, importRunId),
-    prisma.$queryRawUnsafe<{count:number}[]>(`SELECT count(*)::int count FROM parcels WHERE import_run_id=$1::uuid AND (geometry IS NULL OR NOT ST_IsValid(geometry))`, importRunId),
-    prisma.$queryRawUnsafe<{count:number}[]>(`SELECT count(*)::int count FROM zoning_records WHERE import_run_id=$1::uuid AND (point IS NULL OR NOT ST_IsValid(point))`, importRunId),
-    prisma.$queryRawUnsafe<{count:number}[]>(`SELECT count(*)::int count FROM zoning_records WHERE import_run_id=$1::uuid AND point IS NOT NULL AND NOT ST_Within(point,ST_MakeEnvelope(-99.4,19.1,-98.9,19.7,4326))`, importRunId),
-    prisma.$queryRawUnsafe<{count:number}[]>(`SELECT count(*)::int count FROM (SELECT row_hash FROM zoning_records WHERE import_run_id=$1::uuid GROUP BY row_hash HAVING count(*)>1) d`, importRunId),
-  ]);
-  const actual = { accounts:run.accountCount, parcels:run.parcelCount, zoning:run.zoningCount, matched:run.matchedCount, unmatched:run.unmatchedCount, coveredParcels:run.coveredParcels };
-  const structural = { duplicateAccounts:duplicateAccounts[0].count, orphanAccounts:orphanAccounts[0].count, invalidParcels:invalidParcels[0].count, invalidPoints:invalidPoints[0].count, outOfBounds:outOfBounds[0].count, duplicateZoning:duplicateZoning[0].count };
-  const countErrors = Object.entries(EXPECTED).filter(([key,value]) => actual[key as keyof typeof actual] !== value).map(([key,value]) => `${key}: expected ${value}, got ${actual[key as keyof typeof actual]}`);
-  const structuralErrors = Object.entries(structural).filter(([,value]) => value !== 0).map(([key,value]) => `${key}: ${value}`);
-  return { ok: countErrors.length === 0 && structuralErrors.length === 0, expected:EXPECTED, actual, structural, errors:[...countErrors,...structuralErrors] };
+  const [counts] = await prisma.$queryRawUnsafe<Array<Record<keyof typeof EXPECTED, number>>>(
+    `SELECT
+      (SELECT record_count FROM dataset_sources WHERE import_run_id=$1::uuid AND source_type='CATASTRO')::int "sourceCadastral",
+      (SELECT record_count FROM dataset_sources WHERE import_run_id=$1::uuid AND source_type='ZONING')::int "sourceZoning",
+      (SELECT count(*) FROM zone_records WHERE import_run_id=$1::uuid)::int "zoneRecords",
+      (SELECT count(*) FROM cadastral_records WHERE import_run_id=$1::uuid)::int "cadastralRecords",
+      (SELECT count(*) FROM additional_zoning_records WHERE import_run_id=$1::uuid)::int "additionalZoningRecords",
+      ((SELECT count(*) FROM zone_records WHERE import_run_id=$1::uuid)+(SELECT count(*) FROM additional_zoning_records WHERE import_run_id=$1::uuid))::int "matchedZoningRows",
+      ((SELECT record_count FROM dataset_sources WHERE import_run_id=$1::uuid AND source_type='CATASTRO')-(SELECT count(*) FROM cadastral_records WHERE import_run_id=$1::uuid))::int "excludedCadastralRows",
+      ((SELECT record_count FROM dataset_sources WHERE import_run_id=$1::uuid AND source_type='ZONING')-(SELECT count(*) FROM zone_records WHERE import_run_id=$1::uuid)-(SELECT count(*) FROM additional_zoning_records WHERE import_run_id=$1::uuid))::int "excludedZoningRows"`,
+    importRunId,
+  );
+  const [structural] = await prisma.$queryRawUnsafe<Array<Record<string, number>>>(
+    `SELECT
+      (SELECT count(*) FROM (SELECT fid FROM zone_records WHERE import_run_id=$1::uuid GROUP BY fid HAVING count(*)>1) d)::int "duplicateZoneFids",
+      (SELECT count(*) FROM (SELECT fid_2 FROM cadastral_records WHERE import_run_id=$1::uuid GROUP BY fid_2 HAVING count(*)>1) d)::int "duplicateCadastralFid2",
+      (SELECT count(*) FROM zone_records WHERE import_run_id=$1::uuid AND (geometry IS NULL OR NOT ST_IsValid(geometry)))::int "invalidZoneGeometry",
+      (SELECT count(*) FROM cadastral_records c LEFT JOIN zone_records z ON z.id=c.zone_record_id WHERE c.import_run_id=$1::uuid AND z.id IS NULL)::int "orphanCadastralRecords",
+      (SELECT count(*) FROM additional_zoning_records a LEFT JOIN zone_records z ON z.id=a.zone_record_id WHERE a.import_run_id=$1::uuid AND z.id IS NULL)::int "orphanAdditionalRecords",
+      (SELECT count(*) FROM additional_zoning_records WHERE import_run_id=$1::uuid AND (point IS NULL OR NOT ST_IsValid(point)))::int "invalidAdditionalPoints"`,
+    importRunId,
+  );
+  const countErrors = Object.entries(EXPECTED)
+    .filter(([key, value]) => counts[key as keyof typeof EXPECTED] !== value)
+    .map(([key, value]) => `${key}: expected ${value}, got ${counts[key as keyof typeof EXPECTED]}`);
+  const structuralErrors = Object.entries(structural)
+    .filter(([, value]) => value !== 0)
+    .map(([key, value]) => `${key}: ${value}`);
+  return {
+    ok: countErrors.length === 0 && structuralErrors.length === 0,
+    expected: EXPECTED,
+    actual: counts,
+    structural,
+    errors: [...countErrors, ...structuralErrors],
+  };
 }

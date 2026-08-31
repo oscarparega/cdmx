@@ -33,96 +33,112 @@ export function parseDataPaths(argv = process.argv.slice(2)): DataPaths {
     else result[key] = resolve(process.cwd(), argv[i + 1]) as never;
   }
   for (const key of Object.keys(result) as (keyof DataPaths)[]) {
-    if (key !== "catastroYear" && typeof result[key] === "string" && !existsSync(result[key] as string)) throw new Error(`Missing file for ${key}: ${result[key]}`);
+    if (key !== "catastroYear" && typeof result[key] === "string" && !existsSync(result[key] as string)) {
+      throw new Error(`Missing file for ${key}: ${result[key]}`);
+    }
   }
   return result;
 }
 
-export function checksum(path: string) { return createHash("sha256").update(readFileSync(path)).digest("hex"); }
-export function nullableNumber(value: unknown): number | null { const n = Number(value); return value == null || value === "" || String(value).toUpperCase() === "NULL" || !Number.isFinite(n) ? null : n; }
-export function nullableInteger(value: unknown): number | null { const n = nullableNumber(value); return n == null ? null : Math.round(n); }
-export function median(values: number[]): number | null { if (!values.length) return null; const sorted = [...values].sort((a,b) => a-b); const m = Math.floor(sorted.length / 2); return sorted.length % 2 ? sorted[m] : (sorted[m-1] + sorted[m]) / 2; }
-export function sum(values: number[]): number | null { return values.length ? values.reduce((a,b) => a+b, 0) : null; }
+export function checksum(path: string) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
 
-export type PropertyUnitType = "APARTMENT"|"PARKING"|"OFFICE"|"COMMERCE"|"HOUSE"|"PROPERTY"|"BUILDING"|"OTHER";
-export type ParsedPropertyAddress = { baseAddress:string; unitType:PropertyUnitType; unitNumber:string|null };
-const UNIT_PATTERNS: Array<{unitType:PropertyUnitType;pattern:RegExp}> = [
-  {unitType:"BUILDING",pattern:/\s+GLOBAL\s*$/i},
-  {unitType:"APARTMENT",pattern:/\s+(?:DPTO|DEPTO|DEPARTAMENTO|DEP|DEPA|APTO|APARTAMENTO)\.?\s*[.,-]?\s*(\S.*)$/i},
-  {unitType:"APARTMENT",pattern:/\s+(?:PH|PENT\s+HOUSE)\.?(?:\s*[.,-]?\s*(\S.*))?$/i},
-  {unitType:"PARKING",pattern:/\s+(?:ESTACIONAMIENTO|ESTAC|EST|CAJON|CJON|PARKING)\.?\s*[.,-]?\s*(\S.*)$/i},
-  {unitType:"OFFICE",pattern:/\s+(?:OFICINA|OFIC|OFI|OFNA|DESPACHO|DESP)\.?\s*[.,-]?\s*(\S.*)$/i},
-  {unitType:"COMMERCE",pattern:/\s+(?:LOCAL|LOC|COMERCIAL|ACCESORIA)\.?\s*[.,-]?\s*(\S.*)$/i},
-  {unitType:"HOUSE",pattern:/\s+CASA\.?\s*[.,-]?\s*(\S.*)$/i},
-];
+export function sourceText(value: unknown): string | null {
+  if (value == null || value === "" || String(value).toUpperCase() === "NULL") return null;
+  return String(value);
+}
 
-export function parsePropertyAddress(value: string): ParsedPropertyAddress {
-  const clean=value.trim().replace(/\s+/g," ");
-  for(const {unitType,pattern} of UNIT_PATTERNS){
-    const match=clean.match(pattern);
-    if(!match||match.index==null)continue;
-    return {baseAddress:clean.slice(0,match.index).trim(),unitType,unitNumber:match[1]?.trim()||null};
+export function nullableNumber(value: unknown): number | null {
+  const text = nullableDecimal(value);
+  if (text == null) return null;
+  const number = Number(text);
+  return Number.isFinite(number) ? number : null;
+}
+
+export function nullableDecimal(value: unknown): string | null {
+  if (value == null) return null;
+  const text = String(value).trim();
+  if (!text || text.toUpperCase() === "NULL") return null;
+  return Number.isFinite(Number(text)) ? text : null;
+}
+
+export function nullableInteger(value: unknown): number | null {
+  const number = nullableNumber(value);
+  return number == null ? null : Math.trunc(number);
+}
+
+function normalized(value: string | null | undefined) {
+  return (value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+const STREET_NOISE = new Set(["AV", "AVD", "AVDA", "AVENIDA", "CALLE", "CL", "EJE"]);
+function streetTokens(value: string | null | undefined) {
+  return normalized(value).split(" ").filter((token) => token && !STREET_NOISE.has(token));
+}
+
+export type ParentCandidate = {
+  id: string;
+  sourceOrder: number;
+  calle: string | null;
+  noExterno: string | null;
+  colonia: string | null;
+  codigoPos: string | null;
+  superficie: number | null;
+  usoDescri: string | null;
+};
+
+export type CadastralHint = {
+  calleNumero: string | null;
+  colonia: string | null;
+  codigoPostal: string | null;
+  supTerreno: number | null;
+};
+
+export function parentCandidateScore(candidate: ParentCandidate, record: CadastralHint) {
+  const addressTokens = new Set(streetTokens(record.calleNumero));
+  const exteriorTokens = streetTokens(candidate.noExterno);
+  const exactNumber = exteriorTokens.length > 0 && exteriorTokens.every((token) => addressTokens.has(token));
+  const candidateStreetTokens = streetTokens(candidate.calle);
+  const coveredStreetTokens = candidateStreetTokens.filter((token) => addressTokens.has(token)).length;
+  const streetCoverage = candidateStreetTokens.length ? coveredStreetTokens / candidateStreetTokens.length : 0;
+  const postalMatch = normalized(candidate.codigoPos) !== "" && normalized(candidate.codigoPos) === normalized(record.codigoPostal);
+  const colonyMatch = normalized(candidate.colonia) !== "" && normalized(candidate.colonia) === normalized(record.colonia);
+  let surfaceScore = 0;
+  if (candidate.superficie != null && record.supTerreno != null && Math.max(candidate.superficie, record.supTerreno) > 0) {
+    surfaceScore = 5 * (1 - Math.min(Math.abs(candidate.superficie - record.supTerreno) / Math.max(candidate.superficie, record.supTerreno), 1));
   }
-  return {baseAddress:clean,unitType:"OTHER",unitNumber:null};
+  return (exactNumber ? 60 : 0) + 30 * streetCoverage + (postalMatch ? 5 : 0) + (colonyMatch ? 5 : 0) + surfaceScore;
 }
 
-export function classifyParcelAccounts(accounts:Array<{address:string;constructionArea:number|null}>):ParsedPropertyAddress[]{
-  const parsed=accounts.map(account=>parsePropertyAddress(account.address));
-  const addressKey=(value:string)=>value.replace(/\bN\.?\s+/gi," ").replace(/[^A-Z0-9]/gi,"").toUpperCase();
-  const implicitApartments=accounts.map((account,index)=>{
-    if(parsed[index].unitType!=="OTHER")return null;
-    const clean=account.address.trim().replace(/\s+/g," ");
-    const match=clean.match(/^(.*\S)\s+(PB\s*[- ]\s*\d{2,3}|\d{3})$/i);
-    if(!match)return null;
-    return {index,baseAddress:match[1].trim(),comparisonKey:addressKey(match[1]),unitNumber:match[2].replace(/\s+/g,"").toUpperCase()};
-  }).filter((value):value is NonNullable<typeof value>=>value!=null);
-  const candidateIndexes=new Set(implicitApartments.map(item=>item.index));
-  const referenceBases=new Set(accounts.map((account,index)=>candidateIndexes.has(index)?null:addressKey(account.address)).filter((value):value is string=>value!=null));
-  const repeatedBases=new Set(implicitApartments.map(item=>item.comparisonKey).filter(key=>referenceBases.has(key)&&implicitApartments.filter(item=>item.comparisonKey===key).length>=2));
-  for(const item of implicitApartments){
-    if(repeatedBases.has(item.comparisonKey))parsed[item.index]={baseAddress:item.baseAddress,unitType:"APARTMENT",unitNumber:item.unitNumber};
-  }
-  if(accounts.length===1&&parsed[0].unitType==="OTHER")return [{...parsed[0],unitType:"PROPERTY"}];
-  const individualIndexes=parsed.map((item,index)=>({item,index})).filter(({item})=>!["OTHER","PROPERTY","BUILDING"].includes(item.unitType));
-  const areas=individualIndexes.map(({index})=>accounts[index].constructionArea).filter((value):value is number=>value!=null);
-  const recognizedArea=areas.reduce((total,value)=>total+value,0),maximumUnitArea=areas.length?Math.max(...areas):null;
-  return parsed.map((item,index)=>{
-    const area=accounts[index].constructionArea;
-    if(item.unitType==="OTHER"&&individualIndexes.length>=2&&area!=null&&maximumUnitArea!=null&&area>=maximumUnitArea&&area>=.5*recognizedArea)return {...item,unitType:"BUILDING",unitNumber:null};
-    return item;
-  });
+export function selectParentCandidate(candidates: ParentCandidate[], records: CadastralHint[]) {
+  if (!candidates.length) throw new Error("Cannot select a parent without zoning candidates");
+  return [...candidates].sort((left, right) => {
+    const leftScore = records.length ? Math.max(...records.map((record) => parentCandidateScore(left, record))) : 0;
+    const rightScore = records.length ? Math.max(...records.map((record) => parentCandidateScore(right, record))) : 0;
+    if (Math.abs(rightScore - leftScore) > 1e-9) return rightScore - leftScore;
+    const leftPlainResidential = normalized(left.usoDescri) === "HABITACIONAL";
+    const rightPlainResidential = normalized(right.usoDescri) === "HABITACIONAL";
+    if (leftPlainResidential !== rightPlainResidential) return rightPlainResidential ? 1 : -1;
+    return left.sourceOrder - right.sourceOrder;
+  })[0];
 }
-
-export function canonicalColony(value: string) {
-  const clean = value.normalize("NFC").trim().toUpperCase().replace(/\s+/g, " ");
-  const aliases: Record<string,string> = { "ALAMOS":"ÁLAMOS", "NAPOLES":"NÁPOLES", "STA MARIA NONOALCO":"SANTA MARÍA NONOALCO", "SANTA MARIA NONOALCO":"SANTA MARÍA NONOALCO", "STA CRUZ ATOYAC":"SANTA CRUZ ATOYAC", "LETRAN VALLE":"LETRÁN VALLE", "SAN JOSE INSURGENTES":"SAN JOSÉ INSURGENTES", "JOSE INSURGENTES":"SAN JOSÉ INSURGENTES" };
-  return aliases[clean] ?? clean;
-}
-export function slugify(value: string) { return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/(^-|-$)/g,""); }
-
-export type LandUse = "RESIDENTIAL"|"RESIDENTIAL_COMMERCE_SERVICES"|"RESIDENTIAL_MIXED"|"RESIDENTIAL_OFFICES"|"EQUIPMENT_PUBLIC_SERVICES"|"OPEN_SPACE"|"OTHER"|"UNZONED";
-export function canonicalLandUse(value: string): { category: LandUse; residential: boolean } {
-  const v = value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toUpperCase().trim();
-  if (!v || v.includes("SIN ZONIFICACION")) return { category:"UNZONED", residential:false };
-  if (v.includes("ESPACIOS ABIERTOS")) return { category:"OPEN_SPACE", residential:false };
-  if (v.includes("EQUIPAMIENTO") || v.includes("CENTRO DE BARRIO")) return { category:"EQUIPMENT_PUBLIC_SERVICES", residential:false };
-  if (v.includes("HABITACIONAL") && v.includes("OFICIN")) return { category:"RESIDENTIAL_OFFICES", residential:true };
-  if (v.includes("HABITACIONAL") && v.includes("MIXTO")) return { category:"RESIDENTIAL_MIXED", residential:true };
-  if (v.includes("HABITACIONAL") && (v.includes("COMERC") || v.includes("SERVICIO"))) return { category:"RESIDENTIAL_COMMERCE_SERVICES", residential:true };
-  if (v.includes("HABITACIONAL")) return { category:"RESIDENTIAL", residential:true };
-  return { category:"OTHER", residential:false };
-}
-
-export function officialCadastralCode(url: string) { try { return new URL(url).searchParams.get("cuentaCatastral"); } catch { return null; } }
-export function rowHash(row: Record<string,string>) { return createHash("sha256").update(Object.keys(row).sort().map(k => `${k}=${row[k]}`).join("\u001f")).digest("hex"); }
 
 type Geometry = { type: string; coordinates: unknown };
 export function transformGeometry(geometry: Geometry, sourceProjection: string): Geometry {
   function walk(value: unknown): unknown {
-    if (Array.isArray(value) && value.length >= 2 && typeof value[0] === "number" && typeof value[1] === "number") return proj4(sourceProjection, "EPSG:4326", value as [number,number]);
+    if (Array.isArray(value) && value.length >= 2 && typeof value[0] === "number" && typeof value[1] === "number") {
+      return proj4(sourceProjection, "EPSG:4326", value as [number, number]);
+    }
     if (Array.isArray(value)) return value.map(walk);
     return value;
   }
   const transformed = { type: geometry.type, coordinates: walk(geometry.coordinates) };
-  return transformed.type === "Polygon" ? { type:"MultiPolygon", coordinates:[transformed.coordinates] } : transformed;
+  return transformed.type === "Polygon" ? { type: "MultiPolygon", coordinates: [transformed.coordinates] } : transformed;
 }

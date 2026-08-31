@@ -19,204 +19,126 @@ enum SourceType {
   ZONING
 }
 
-enum MatchStatus {
-  MATCHED
-  UNMATCHED
-}
-
-enum PropertyUnitType {
-  APARTMENT
-  PARKING
-  COMMERCE
-  OFFICE
-  HOUSE
-  PROPERTY
-  BUILDING
-  OTHER
-
-  @@map("property_unit_type")
-}
-
-enum LandUseCategory {
-  RESIDENTIAL
-  RESIDENTIAL_COMMERCE_SERVICES
-  RESIDENTIAL_MIXED
-  RESIDENTIAL_OFFICES
-  EQUIPMENT_PUBLIC_SERVICES
-  OPEN_SPACE
-  OTHER
-  UNZONED
-}
-
 model ImportRun {
-  id               String          @id @default(uuid()) @db.Uuid
-  status           ImportStatus    @default(PENDING)
-  active           Boolean         @default(false)
-  catastroYear     Int?
-  startedAt        DateTime        @default(now()) @map("started_at")
-  completedAt      DateTime?       @map("completed_at")
-  parcelCount      Int             @default(0) @map("parcel_count")
-  accountCount     Int             @default(0) @map("account_count")
-  zoningCount      Int             @default(0) @map("zoning_count")
-  matchedCount     Int             @default(0) @map("matched_count")
-  unmatchedCount   Int             @default(0) @map("unmatched_count")
-  coveredParcels   Int             @default(0) @map("covered_parcels")
-  validationReport Json?           @map("validation_report")
-  errorMessage     String?         @map("error_message")
-  sources          DatasetSource[]
-  colonies         Colony[]
-  parcels          Parcel[]
-  accounts         PropertyAccount[]
-  zoningRecords    ZoningRecord[]
+  id                String                   @id @default(uuid()) @db.Uuid
+  status            ImportStatus             @default(PENDING)
+  active            Boolean                  @default(false)
+  catastroYear      Int?
+  startedAt         DateTime                 @default(now()) @map("started_at")
+  completedAt       DateTime?                @map("completed_at")
+  validationReport  Json?                    @map("validation_report")
+  errorMessage      String?                  @map("error_message")
+  sources           DatasetSource[]
+  zoneRecords       ZoneRecord[]
+  cadastralRecords  CadastralRecord[]
+  additionalRecords AdditionalZoningRecord[]
 
   @@index([active, status])
   @@map("import_runs")
 }
 
 model DatasetSource {
-  id              String     @id @default(uuid()) @db.Uuid
-  importRunId     String     @db.Uuid @map("import_run_id")
-  sourceType      SourceType @map("source_type")
-  sourceName      String     @map("source_name")
-  sourceUrl       String?    @map("source_url")
-  sourceYear      Int?       @map("source_year")
-  publishedAt     DateTime?  @map("published_at")
-  files           Json
-  checksums       Json
-  recordCount     Int        @map("record_count")
-  importedAt      DateTime   @default(now()) @map("imported_at")
-  importRun       ImportRun  @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  id          String     @id @default(uuid()) @db.Uuid
+  importRunId String     @map("import_run_id") @db.Uuid
+  sourceType  SourceType @map("source_type")
+  sourceName  String     @map("source_name")
+  sourceUrl   String?    @map("source_url")
+  sourceYear  Int?       @map("source_year")
+  publishedAt DateTime?  @map("published_at")
+  files       Json
+  checksums   Json
+  recordCount Int        @map("record_count")
+  importedAt  DateTime   @default(now()) @map("imported_at")
+  importRun   ImportRun  @relation(fields: [importRunId], references: [id], onDelete: Cascade)
 
   @@index([importRunId, sourceType])
   @@map("dataset_sources")
 }
 
-model Colony {
-  id             String          @id @default(uuid()) @db.Uuid
-  importRunId    String          @db.Uuid @map("import_run_id")
-  canonicalName  String          @map("canonical_name")
-  slug           String
-  borough        String
-  importRun      ImportRun       @relation(fields: [importRunId], references: [id], onDelete: Cascade)
-  parcels        Parcel[]
-  zoningRecords  ZoningRecord[]
-
-  @@unique([importRunId, canonicalName])
-  @@index([importRunId, slug])
-  @@map("colonies")
-}
-
-model Parcel {
-  id                      String                @id @default(uuid()) @db.Uuid
-  importRunId             String                @db.Uuid @map("import_run_id")
-  colonyId                String?               @db.Uuid @map("colony_id")
-  fid                     String
-  borough                 String
-  postalCode              String?               @map("postal_code")
-  representativeAddress   String?               @map("representative_address")
-  baseAddress             String?               @map("base_address")
-  accountCount            Int                   @map("account_count")
-  medianLandArea          Float?                @map("median_land_area")
-  totalLandArea           Float?                @map("total_land_area")
-  medianConstructionArea  Float?                @map("median_construction_area")
-  totalConstructionArea   Float?                @map("total_construction_area")
-  buildingConstructionArea Float?               @map("building_construction_area")
-  unitConstructionAreaSum Float?                 @map("unit_construction_area_sum")
-  constructionAreaDifference Float?              @map("construction_area_difference")
-  medianConstructionYear  Int?                  @map("median_construction_year")
-  medianLandUnitValue     Decimal?              @db.Decimal(16, 2) @map("median_land_unit_value")
-  geometry                Unsupported("geometry(MultiPolygon,4326)")?
-  centroid                Unsupported("geometry(Point,4326)")?
-  importRun               ImportRun             @relation(fields: [importRunId], references: [id], onDelete: Cascade)
-  colony                  Colony?               @relation(fields: [colonyId], references: [id], onDelete: SetNull)
-  accounts                PropertyAccount[]
-  zoningRecords           ZoningRecord[]
-  zoningSummary           ParcelZoningSummary?
+model ZoneRecord {
+  id                String                                      @id @default(uuid()) @db.Uuid
+  importRunId       String                                      @map("import_run_id") @db.Uuid
+  fid               String
+  alcaldia          String?
+  calle             String?
+  noExterno         String?                                     @map("no_externo")
+  colonia           String?
+  codigoPos         String?                                     @map("codigo_pos")
+  superficie        Decimal?                                    @db.Decimal(12, 2)
+  usoDescri         String?                                     @map("uso_descri")
+  densidadD         String?                                     @map("densidad_d")
+  niveles           Int?
+  altura            Decimal?                                    @db.Decimal(12, 2)
+  areaLibre         Int?                                        @map("area_libre")
+  minimoViv         Int?                                        @map("minimo_viv")
+  ligaCiuda         String?                                     @map("liga_ciuda")
+  longitud          Decimal?                                    @db.Decimal(18, 15)
+  latitud           Decimal?                                    @db.Decimal(18, 15)
+  geometry          Unsupported("geometry(MultiPolygon,4326)")?
+  centroid          Unsupported("geometry(Point,4326)")?
+  importRun         ImportRun                                   @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  cadastralRecords  CadastralRecord[]
+  additionalRecords AdditionalZoningRecord[]
 
   @@unique([importRunId, fid])
-  @@index([importRunId, colonyId])
-  @@index([postalCode])
-  @@map("parcels")
+  @@index([importRunId, colonia])
+  @@index([importRunId, usoDescri])
+  @@index([importRunId, superficie])
+  @@map("zone_records")
 }
 
-model PropertyAccount {
-  id                    String     @id @default(uuid()) @db.Uuid
-  importRunId           String     @db.Uuid @map("import_run_id")
-  parcelId              String     @db.Uuid @map("parcel_id")
-  fid2                  String     @map("fid_2")
-  originalAddress       String     @map("original_address")
-  unitType             PropertyUnitType @default(OTHER) @map("unit_type")
-  unitNumber           String?    @map("unit_number")
-  postalCode            String?    @map("postal_code")
-  originalColony        String     @map("original_colony")
-  borough               String
-  landArea              Float?     @map("land_area")
-  constructionArea      Float?     @map("construction_area")
-  constructionYear      Int?       @map("construction_year")
-  specialInstallations  Boolean?   @map("special_installations")
-  landUnitValue         Decimal?   @db.Decimal(16, 2) @map("land_unit_value")
-  landValue             Decimal?   @db.Decimal(18, 4) @map("land_value")
-  landValueCode         String?    @map("land_value_code")
-  subsidy               Decimal?   @db.Decimal(18, 4)
-  importRun             ImportRun  @relation(fields: [importRunId], references: [id], onDelete: Cascade)
-  parcel                Parcel     @relation(fields: [parcelId], references: [id], onDelete: Cascade)
+model CadastralRecord {
+  id                 String     @id @default(uuid()) @db.Uuid
+  importRunId        String     @map("import_run_id") @db.Uuid
+  zoneRecordId       String     @map("zone_record_id") @db.Uuid
+  fid                String
+  fid2               String     @map("fid_2")
+  calleNumero        String?    @map("calle_numero")
+  codigoPostal       String?    @map("codigo_postal")
+  colonia            String?
+  alcaldia           String?
+  supTerreno         Decimal?   @map("sup_terreno") @db.Decimal(16, 10)
+  supConstruccion    Decimal?   @map("sup_construccion") @db.Decimal(12, 2)
+  anioConstruccion   Int?       @map("anio_construccion")
+  instalEsp          Int?       @map("instal_esp")
+  valorUnitarioSuelo Decimal?   @map("valor_unitario_suelo") @db.Decimal(12, 2)
+  valorSuelo         Decimal?   @map("valor_suelo") @db.Decimal(24, 12)
+  cveVus             String?    @map("cve_vus")
+  subsidio           Decimal?   @db.Decimal(48, 36)
+  importRun          ImportRun  @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  zoneRecord         ZoneRecord @relation(fields: [zoneRecordId], references: [id], onDelete: Cascade)
 
   @@unique([importRunId, fid2])
-  @@index([parcelId])
-  @@index([postalCode])
-  @@index([constructionYear])
-  @@map("property_accounts")
+  @@index([zoneRecordId])
+  @@index([importRunId, fid])
+  @@map("cadastral_records")
 }
 
-model ZoningRecord {
-  id                       String           @id @default(uuid()) @db.Uuid
-  importRunId              String           @db.Uuid @map("import_run_id")
-  parcelId                 String?          @db.Uuid @map("parcel_id")
-  colonyId                 String?          @db.Uuid @map("colony_id")
-  rowHash                  String           @map("row_hash")
-  sourceCadastralCode      String?          @map("source_cadastral_code")
-  street                   String?
-  externalNumber           String?          @map("external_number")
-  originalColony           String           @map("original_colony")
-  borough                  String
-  postalCode               String?          @map("postal_code")
-  parcelSurface            Float?           @map("parcel_surface")
-  rawLandUse               String           @map("raw_land_use")
-  landUseCategory          LandUseCategory  @map("land_use_category")
-  residentialCompatible    Boolean           @map("residential_compatible")
-  densityRule              String?           @map("density_rule")
-  permittedFloors          Int?               @map("permitted_floors")
-  height                   Float?
-  freeAreaPercent          Float?             @map("free_area_percent")
-  minimumDwellingArea      Float?             @map("minimum_dwelling_area")
-  officialUrl              String?            @map("official_url")
-  matchStatus              MatchStatus        @default(UNMATCHED) @map("match_status")
-  point                    Unsupported("geometry(Point,4326)")?
-  importRun                ImportRun           @relation(fields: [importRunId], references: [id], onDelete: Cascade)
-  parcel                   Parcel?             @relation(fields: [parcelId], references: [id], onDelete: SetNull)
-  colony                   Colony?             @relation(fields: [colonyId], references: [id], onDelete: SetNull)
+model AdditionalZoningRecord {
+  id           String                               @id @default(uuid()) @db.Uuid
+  importRunId  String                               @map("import_run_id") @db.Uuid
+  zoneRecordId String?                              @map("zone_record_id") @db.Uuid
+  alcaldia     String?
+  calle        String?
+  noExterno    String?                              @map("no_externo")
+  colonia      String?
+  codigoPos    String?                              @map("codigo_pos")
+  superficie   Decimal?                             @db.Decimal(12, 2)
+  usoDescri    String?                              @map("uso_descri")
+  densidadD    String?                              @map("densidad_d")
+  niveles      Int?
+  altura       Decimal?                             @db.Decimal(12, 2)
+  areaLibre    Int?                                 @map("area_libre")
+  minimoViv    Int?                                 @map("minimo_viv")
+  ligaCiuda    String?                              @map("liga_ciuda")
+  longitud     Decimal?                             @db.Decimal(18, 15)
+  latitud      Decimal?                             @db.Decimal(18, 15)
+  point        Unsupported("geometry(Point,4326)")?
+  importRun    ImportRun                            @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  zoneRecord   ZoneRecord?                          @relation(fields: [zoneRecordId], references: [id], onDelete: Cascade)
 
-  @@unique([importRunId, rowHash])
-  @@index([importRunId, matchStatus])
-  @@index([parcelId])
-  @@index([landUseCategory])
-  @@index([residentialCompatible])
-  @@map("zoning_records")
-}
-
-model ParcelZoningSummary {
-  parcelId                  String    @id @db.Uuid @map("parcel_id")
-  ruleCount                 Int       @map("rule_count")
-  residentialCompatible     Boolean   @map("residential_compatible")
-  minimumFloors             Int?      @map("minimum_floors")
-  maximumFloors             Int?      @map("maximum_floors")
-  minimumFreeAreaPercent    Float?    @map("minimum_free_area_percent")
-  maximumFreeAreaPercent    Float?    @map("maximum_free_area_percent")
-  minimumPlanningEnvelope   Float?    @map("minimum_planning_envelope")
-  maximumPlanningEnvelope   Float?    @map("maximum_planning_envelope")
-  minimumPotentialScore     Float?    @map("minimum_potential_score")
-  maximumPotentialScore     Float?    @map("maximum_potential_score")
-  parcel                    Parcel    @relation(fields: [parcelId], references: [id], onDelete: Cascade)
-
-  @@map("parcel_zoning_summaries")
+  @@index([zoneRecordId])
+  @@index([importRunId, colonia])
+  @@index([importRunId, usoDescri])
+  @@map("additional_zoning_records")
 }

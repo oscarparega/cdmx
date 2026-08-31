@@ -1,6 +1,9 @@
 node_modules
 .next
+generated
+public/maplibre
 .git
 .env*
 outputs
 *.tsbuildinfo
+.DS_Store
