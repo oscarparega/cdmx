@@ -1,0 +1,144 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ImportStatus {
+  PENDING
+  ACTIVE
+  FAILED
+}
+
+enum SourceType {
+  CATASTRO
+  ZONING
+}
+
+model ImportRun {
+  id                String                   @id @default(uuid()) @db.Uuid
+  status            ImportStatus             @default(PENDING)
+  active            Boolean                  @default(false)
+  catastroYear      Int?
+  startedAt         DateTime                 @default(now()) @map("started_at")
+  completedAt       DateTime?                @map("completed_at")
+  validationReport  Json?                    @map("validation_report")
+  errorMessage      String?                  @map("error_message")
+  sources           DatasetSource[]
+  zoneRecords       ZoneRecord[]
+  cadastralRecords  CadastralRecord[]
+  additionalRecords AdditionalZoningRecord[]
+
+  @@index([active, status])
+  @@map("import_runs")
+}
+
+model DatasetSource {
+  id          String     @id @default(uuid()) @db.Uuid
+  importRunId String     @map("import_run_id") @db.Uuid
+  sourceType  SourceType @map("source_type")
+  sourceName  String     @map("source_name")
+  sourceUrl   String?    @map("source_url")
+  sourceYear  Int?       @map("source_year")
+  publishedAt DateTime?  @map("published_at")
+  files       Json
+  checksums   Json
+  recordCount Int        @map("record_count")
+  importedAt  DateTime   @default(now()) @map("imported_at")
+  importRun   ImportRun  @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+
+  @@index([importRunId, sourceType])
+  @@map("dataset_sources")
+}
+
+model ZoneRecord {
+  id                String                                      @id @default(uuid()) @db.Uuid
+  importRunId       String                                      @map("import_run_id") @db.Uuid
+  fid               String
+  alcaldia          String?
+  calle             String?
+  noExterno         String?                                     @map("no_externo")
+  colonia           String?
+  codigoPos         String?                                     @map("codigo_pos")
+  superficie        Decimal?                                    @db.Decimal(12, 2)
+  usoDescri         String?                                     @map("uso_descri")
+  densidadD         String?                                     @map("densidad_d")
+  niveles           Int?
+  altura            Decimal?                                    @db.Decimal(12, 2)
+  areaLibre         Int?                                        @map("area_libre")
+  minimoViv         Int?                                        @map("minimo_viv")
+  ligaCiuda         String?                                     @map("liga_ciuda")
+  longitud          Decimal?                                    @db.Decimal(18, 15)
+  latitud           Decimal?                                    @db.Decimal(18, 15)
+  geometry          Unsupported("geometry(MultiPolygon,4326)")?
+  centroid          Unsupported("geometry(Point,4326)")?
+  importRun         ImportRun                                   @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  cadastralRecords  CadastralRecord[]
+  additionalRecords AdditionalZoningRecord[]
+
+  @@unique([importRunId, fid])
+  @@index([importRunId, colonia])
+  @@index([importRunId, usoDescri])
+  @@index([importRunId, superficie])
+  @@map("zone_records")
+}
+
+model CadastralRecord {
+  id                 String     @id @default(uuid()) @db.Uuid
+  importRunId        String     @map("import_run_id") @db.Uuid
+  zoneRecordId       String     @map("zone_record_id") @db.Uuid
+  fid                String
+  fid2               String     @map("fid_2")
+  calleNumero        String?    @map("calle_numero")
+  codigoPostal       String?    @map("codigo_postal")
+  colonia            String?
+  alcaldia           String?
+  supTerreno         Decimal?   @map("sup_terreno") @db.Decimal(16, 10)
+  supConstruccion    Decimal?   @map("sup_construccion") @db.Decimal(12, 2)
+  anioConstruccion   Int?       @map("anio_construccion")
+  instalEsp          Int?       @map("instal_esp")
+  valorUnitarioSuelo Decimal?   @map("valor_unitario_suelo") @db.Decimal(12, 2)
+  valorSuelo         Decimal?   @map("valor_suelo") @db.Decimal(24, 12)
+  cveVus             String?    @map("cve_vus")
+  subsidio           Decimal?   @db.Decimal(48, 36)
+  importRun          ImportRun  @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  zoneRecord         ZoneRecord @relation(fields: [zoneRecordId], references: [id], onDelete: Cascade)
+
+  @@unique([importRunId, fid2])
+  @@index([zoneRecordId])
+  @@index([importRunId, fid])
+  @@map("cadastral_records")
+}
+
+model AdditionalZoningRecord {
+  id           String                               @id @default(uuid()) @db.Uuid
+  importRunId  String                               @map("import_run_id") @db.Uuid
+  zoneRecordId String?                              @map("zone_record_id") @db.Uuid
+  alcaldia     String?
+  calle        String?
+  noExterno    String?                              @map("no_externo")
+  colonia      String?
+  codigoPos    String?                              @map("codigo_pos")
+  superficie   Decimal?                             @db.Decimal(12, 2)
+  usoDescri    String?                              @map("uso_descri")
+  densidadD    String?                              @map("densidad_d")
+  niveles      Int?
+  altura       Decimal?                             @db.Decimal(12, 2)
+  areaLibre    Int?                                 @map("area_libre")
+  minimoViv    Int?                                 @map("minimo_viv")
+  ligaCiuda    String?                              @map("liga_ciuda")
+  longitud     Decimal?                             @db.Decimal(18, 15)
+  latitud      Decimal?                             @db.Decimal(18, 15)
+  point        Unsupported("geometry(Point,4326)")?
+  importRun    ImportRun                            @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  zoneRecord   ZoneRecord?                          @relation(fields: [zoneRecordId], references: [id], onDelete: Cascade)
+
+  @@index([zoneRecordId])
+  @@index([importRunId, colonia])
+  @@index([importRunId, usoDescri])
+  @@map("additional_zoning_records")
+}

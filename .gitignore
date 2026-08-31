@@ -2,6 +2,9 @@
 
 # dependencies
 /node_modules
+/generated/
+/public/maplibre/
+/docs/
 /.pnp
 .pnp.*
 .yarn/*
@@ -15,12 +18,12 @@
 
 # next.js
 /.next/
-/.vinext/
 /out/
 
 # misc
 .DS_Store
 *.pem
+*.tsbuildinfo
 
 # debug
 npm-debug.log*
@@ -30,11 +33,10 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+!.env.coolify.example
 
 # vercel
 .vercel
 
-/dist/
-/.wrangler/
 /outputs/
-/work/

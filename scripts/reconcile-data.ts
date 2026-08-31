@@ -1,0 +1,20 @@
+import "dotenv/config";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../generated/prisma/client";
+import { validateImport } from "../lib/import-validation";
+
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) throw new Error("DATABASE_URL is required");
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+const run = await prisma.importRun.findFirst({ where: { active: true, status: "ACTIVE" } });
+if (!run) throw new Error("No active import found.");
+const validation = await validateImport(prisma, run.id);
+const report = { generatedAt: new Date().toISOString(), importRunId: run.id, ...validation };
+mkdirSync("outputs", { recursive: true });
+writeFileSync("outputs/reconciliation.json", JSON.stringify(report, null, 2));
+console.log(`Zone records: ${validation.actual.zoneRecords.toLocaleString()}`);
+console.log(`Additional zoning records: ${validation.actual.additionalZoningRecords.toLocaleString()}`);
+console.log(`Cadastral records: ${validation.actual.cadastralRecords.toLocaleString()}`);
+console.log("Report: outputs/reconciliation.json");
+await prisma.$disconnect();

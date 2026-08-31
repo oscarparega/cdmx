@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4-alpine
+    environment:
+      POSTGRES_DB: puntocasa
+      POSTGRES_USER: puntocasa
+      POSTGRES_PASSWORD: puntocasa_dev
+    ports:
+      - "5437:5432"
+    volumes:
+      - puntocasa_postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U puntocasa -d puntocasa"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  puntocasa_postgres:
